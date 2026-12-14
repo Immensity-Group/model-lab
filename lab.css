@@ -119,7 +119,7 @@ p{ margin:0; }
 .card .head .who{ flex:1; min-width:0; }
 .card .head b{ display:block; font-size:15px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .card .head .who span{ display:block; font-size:12.5px; color:var(--muted); }
-.card .body{ padding:14px 18px; font-size:15px; line-height:1.6; color:var(--ink2); overflow:auto; max-height:560px; }
+.card .body{ overflow-wrap:anywhere; padding:14px 18px; font-size:15px; line-height:1.6; color:var(--ink2); overflow:auto; max-height:560px; }
 .card.tall .body{ max-height:none; }
 .card.fold .body{ max-height:330px; overflow:hidden; -webkit-mask:linear-gradient(#000 70%, transparent); mask:linear-gradient(#000 70%, transparent); }
 .card.fold.open .body{ max-height:none; -webkit-mask:none; mask:none; }
@@ -170,7 +170,7 @@ select{ margin-top:10px; }
 .runbar{ display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin:12px 0 24px; }
 #convo{ margin-bottom:16px; }
 #convo .note{ font-size:13.5px; color:var(--muted); margin-bottom:6px; }
-#convo .turn{ font-size:15px; margin:3px 0; white-space:pre-wrap; } #convo .turn b{ color:var(--muted); font-weight:500; }
+#convo .turn{ overflow-wrap:anywhere; font-size:15px; margin:3px 0; white-space:pre-wrap; } #convo .turn b{ color:var(--muted); font-weight:500; }
 #tally{ display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:16px; font-size:14px; color:var(--ink2); }
 #tally:empty{ display:none; }
 .basehead{ margin:28px 0 12px; font-size:15px; font-weight:600; }

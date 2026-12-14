@@ -23,7 +23,7 @@ Running locally, the page can remember your keys in this browser if you tick "Re
 - Its Content-Security-Policy (top of `index.html`) lets it load scripts, styles and fonts from this folder only, and talk
   to those two providers only. A model answer cannot make it call anywhere else.
 - Model answers are parsed as markdown and cleaned with DOMPurify before they are shown.
-- On immensity.com your key is held in the tab's memory only. Reload and it is gone.
+- On immensity.com your key, conversations, instructions and job stay in the tab's memory only: reload and they are gone. Other pages of a website share its browser storage, so the hosted copy keeps nothing there.
 - Use a key with a spending limit, and delete it when you are done.
 
 ## What is in here

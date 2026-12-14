@@ -65,19 +65,27 @@ const OPENROUTER_MODELS = "https://openrouter.ai/api/v1/models";
 const LOCAL = ["localhost", "127.0.0.1", "[::1]", ""].includes(location.hostname);
 const keys = {anthropic: "", openrouter: ""};
 
-const store = {
+// On a website, every page of that site shares the browser's storage, so the hosted copy keeps nothing there:
+// conversations, bases and the job live in this tab only. A copy on your own computer remembers them.
+const memory = new Map();
+const store = LOCAL ? {
   get: (k, d) => { try { return JSON.parse(localStorage.getItem("lab." + k)) ?? d; } catch { return d; } },
   // Remembering is a convenience: what does not fit in the browser's store is just not remembered.
   set: (k, v) => { try { localStorage.setItem("lab." + k, JSON.stringify(v)); return true; } catch { return false; } },
+} : {
+  get: (k, d) => memory.has(k) ? structuredClone(memory.get(k)) : d,
+  set: (k, v) => { memory.set(k, structuredClone(v)); return true; },
 };
 
 // --- Formatting ----------------------------------------------------------------
-function esc(s) { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; }
+function esc(s) { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
 // Model answers are untrusted: they are parsed as markdown and then cleaned, never shown raw as HTML.
 function formatted(text) {
   if (!text) return '<span class="wait">(no text)</span>';
   if (window.marked && window.DOMPurify) {
-    return DOMPurify.sanitize(marked.parse(text), {FORBID_TAGS: ["style", "form", "input", "img"], FORBID_ATTR: ["style"]});
+    try {
+      return DOMPurify.sanitize(marked.parse(text), {FORBID_TAGS: ["style", "form", "input", "img"], FORBID_ATTR: ["style", "id", "name"]});
+    } catch { /* an answer the parser cannot handle is shown as plain text */ }
   }
   return `<div class="raw">${esc(text)}</div>`;
 }
@@ -152,6 +160,7 @@ async function callClaude(r, system, history, message, web, effort, signal) {
     }
     if (data.stop_reason !== "pause_turn") break;
     messages.push({role: "assistant", content: data.content});
+    if (data.container?.id) body.container = data.container.id;
   }
   if (r.stop_reason === "refusal") r.error = "The model refused.";
   r.text = texts.filter(t => t.trim()).join("\n\n");
@@ -169,6 +178,7 @@ async function callOpenRouter(r, system, history, message, web, effort, signal) 
   const data = await res.json();
   if (data.error) { r.error = `OpenRouter: ${data.error.message || JSON.stringify(data.error)}`; return; }
   const choice = (data.choices || [{}])[0];
+  if (choice.error) { r.error = `OpenRouter: ${choice.error.message || JSON.stringify(choice.error)}`; return; }
   r.text = choice.message?.content || "";
   r.stop_reason = choice.finish_reason || "";
   r.input_tokens = data.usage?.prompt_tokens || 0;
@@ -213,8 +223,8 @@ function renderBases() {
   $("bases").innerHTML = names.map((n, i) => `
     <div class="item ${n === editing ? "active" : ""}"><input type="checkbox" id="b${i}" data-base="${esc(n)}" ${on.has(n) ? "checked" : ""}>
     <label for="b${i}">${esc(n)}${n === SCRATCH ? `<span class="muted">&nbsp;(write your own)</span>` : ""}</label>
-    <button type="button" class="x" data-edit="${esc(n)}">${n in BASES ? "view" : "edit"}</button>
-    ${n in own ? `<button type="button" class="x" data-drop="${esc(n)}" aria-label="Delete ${esc(n)}">✕</button>` : ""}</div>`).join("");
+    <button type="button" class="x" data-edit="${esc(n)}">${Object.hasOwn(BASES, n) ? "view" : "edit"}</button>
+    ${Object.hasOwn(own, n) ? `<button type="button" class="x" data-drop="${esc(n)}" aria-label="Delete ${esc(n)}">✕</button>` : ""}</div>`).join("");
   $("bases").querySelectorAll("input").forEach(b => b.onchange = () =>
     store.set("bases", [...$("bases").querySelectorAll("input:checked")].map(x => x.dataset.base)));
   $("bases").querySelectorAll("[data-edit]").forEach(b => b.onclick = () => openEditor(b.dataset.edit));
@@ -230,7 +240,7 @@ function openEditor(name) {
   $("editor").hidden = false;
   $("editing").textContent = name === SCRATCH
     ? "Write any instructions here and tick scratch to try them. Like them? Name them and keep them as a base."
-    : name in BASES ? `"${name}" is one of ours. Edit it here to try a change, then keep your version under a new name.`
+    : Object.hasOwn(BASES, name) ? `"${name}" is one of ours. Edit it here to try a change, then keep your version under a new name.`
     : `Your base "${name}". Changes apply to the next run.`;
   $("base-text").value = baseTexts[name] ?? "";
   $("base-note").textContent = "";
@@ -240,7 +250,7 @@ function openEditor(name) {
 function keepBase() {
   const name = $("new-base").value.trim();
   if (!/^[\w .-]{1,40}$/.test(name) || name === SCRATCH) { $("base-note").textContent = "Give it a short name: letters, numbers, spaces, dots or dashes."; return; }
-  if (name in BASES) { $("base-note").textContent = `"${name}" is one of ours. Pick another name.`; return; }
+  if (Object.hasOwn(BASES, name) || name === "__proto__") { $("base-note").textContent = `"${name}" is one of ours. Pick another name.`; return; }
   const own = store.get("ownBases", {});
   own[name] = $("base-text").value;
   if (!store.set("ownBases", own)) { $("base-note").textContent = "This browser has no room left to keep it."; return; }
@@ -259,11 +269,13 @@ function keepBase() {
 let convo = null;
 let picks = new Set();
 let comparing = null;
+let compareView = null;
+let running = false;  // while a turn is out, the conversation on screen cannot be swapped
 const KEY = (m, b) => m + "\u0000" + b;
 
 function cardHtml(id, model, base, actions) {
   const provider = isClaude(model) ? "anthropic" : model.split("/")[0].replace(/[^\w-]/g, "");
-  return `<div class="card" id="${id}"><div class="head"><span class="pv pv-${provider}" aria-hidden="true">${esc(nameOf(model)[0])}</span><div class="who"><b>${esc(nameOf(model))}</b><span>${esc(model)} · ${esc(base)}</span></div>
+  return `<div class="card"${id ? ` id="${id}"` : ""}><div class="head"><span class="pv pv-${provider}" aria-hidden="true">${esc(nameOf(model)[0])}</span><div class="who"><b>${esc(nameOf(model))}</b><span>${esc(model)} · ${esc(base)}</span></div>
     ${actions ? `<button type="button" class="btn line sm" data-raw>Raw</button><button type="button" class="btn line sm" data-pick>Pick</button>` : ""}</div>
     <div class="body"></div><div class="meta"></div></div>`;
 }
@@ -283,7 +295,8 @@ function fillCard(el, messages, thread, raw) {
   if (!r) { meta.innerHTML = ""; return; }
   const sources = [...new Map((r.sources || []).filter(s => safeUrl(s.url)).map(s => [s.url, s])).values()];
   const cost = costOf(r);
-  let html = `${Math.round(r.seconds || 0)}s · ${(r.input_tokens || 0).toLocaleString()} in / ${(r.output_tokens || 0).toLocaleString()} out` +
+  const cut = {max_tokens: "Cut off at the length limit", length: "Cut off at the length limit", pause_turn: "Still researching when it stopped"}[r.stop_reason];
+  let html = (cut ? `<b>${cut}.</b> ` : "") + `${Math.round(r.seconds || 0)}s · ${(r.input_tokens || 0).toLocaleString()} in / ${(r.output_tokens || 0).toLocaleString()} out` +
     (cost !== null ? ` · about $${cost.toFixed(3)}` : "");
   if ((r.searches || []).length || sources.length)
     html += `<details><summary>${(r.searches || []).length} searches, ${sources.length} sources</summary>` +
@@ -311,7 +324,7 @@ function startComparing() {
   if (chosen.length < 2) return;
   comparing = chosen.map(c => ({el: c.el, parent: c.el.parentNode, next: c.el.nextSibling}));
   const view = document.createElement("div");
-  view.id = "compare-view"; view.className = "grid";
+  compareView = view; view.className = "grid";
   view.style.setProperty("--n", Math.min(chosen.length, 4));
   chosen.forEach(c => { c.el.classList.add("tall"); view.appendChild(c.el); });
   $("results").hidden = true;
@@ -323,7 +336,7 @@ function stopComparing() {
   // Last first: a card's old neighbour may itself be a pick, and is back in place by its turn.
   [...comparing].reverse().forEach(({el, parent, next}) => { el.classList.remove("tall"); parent.insertBefore(el, next); });
   comparing = null;
-  $("compare-view")?.remove();
+  compareView?.remove(); compareView = null;
   $("results").hidden = false;
   tally();
 }
@@ -351,9 +364,8 @@ function buildCards() {
     grid.style.setProperty("--n", Math.min(convo.models.length, 3));
     $("results").appendChild(grid);
     for (const m of convo.models) {
-      const id = "c" + convo.cards.length;
-      grid.insertAdjacentHTML("beforeend", cardHtml(id, m, b, true));
-      const card = {el: $(id), model: m, base: b, thread: convo.threads[KEY(m, b)] ||= [], raw: false};
+      grid.insertAdjacentHTML("beforeend", cardHtml("", m, b, true));
+      const card = {el: grid.lastElementChild, model: m, base: b, thread: convo.threads[KEY(m, b)] ||= [], raw: false};
       card.el.querySelector("[data-pick]").onclick = e => {
         picks.has(KEY(m, b)) ? picks.delete(KEY(m, b)) : picks.add(KEY(m, b));
         e.target.classList.toggle("on", picks.has(KEY(m, b))); tally();
@@ -397,6 +409,7 @@ async function send() {
   if (!convo.cards) buildCards(); else convo.cards.forEach(renderCard);
   renderConvo();
   $("run").disabled = true; $("new-chat").disabled = true; $("stop").hidden = false;
+  running = true;
   let done = 0, stopped = false;
   const waiting = new Set();
   const status = () => $("status").textContent = `${done} of ${convo.cards.length} answered…`;
@@ -420,12 +433,14 @@ async function send() {
           : `Could not reach the provider: ${e.message}`;
       } finally { clearTimeout(timer); waiting.delete(ctrl); }
       r.seconds = (Date.now() - started) / 1000;
-      card.thread[turn] = r; renderCard(card); done++; status();
+      card.thread[turn] = r; done++; status();
+      try { renderCard(card); } catch { /* the answer is kept; only its display failed */ }
     }
   }
   await Promise.all(Array.from({length: Math.min(PARALLEL, queue.length)}, worker));
   convo.cards.filter(c => !c.thread[turn]).forEach(c => { c.thread[turn] = emptyResult(c.model, c.base, "Not sent: you pressed Stop waiting."); renderCard(c); });
   $("stop").hidden = true; $("run").disabled = false; $("new-chat").disabled = false;
+  running = false;
   const spent = convo.cards.map(c => costOf(c.thread[turn])).filter(x => x != null).reduce((a, b) => a + b, 0);
   $("status").textContent = `Done. This turn cost about $${spent.toFixed(2)} in tokens.` + (saveConvo() ? "" : " Too big to keep in this browser.");
   renderHistory();
@@ -460,6 +475,7 @@ function renderHistory() {
   if ($("export")) $("export").hidden = !convo?.cards;
 }
 function openConvo(id) {
+  if (running) return;
   const run = store.get("convos", []).find(c => c.id === id);
   if (!run) return;
   convo = {...run, threads: threadsOf(run)};
@@ -478,6 +494,7 @@ function exportConvo() {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 function newConversation() {
+  if (running) return;
   stopComparing();
   convo = null;
   $("results").innerHTML = '<p class="empty muted">Answers appear here, one card per model and instruction.</p>';
@@ -508,9 +525,10 @@ async function renderDemo() {
       <details class="basenote"><summary>See the instructions and the job</summary><pre>${esc(test.base_texts?.[base] || "")}</pre>${test.job ? `<pre>${esc(test.job)}</pre>` : ""}</details>
       <div class="grid" id="demo-grid"></div>`;
     $("demo-grid").style.setProperty("--n", Math.min(test.models.length, 3));
-    $("demo-grid").innerHTML = test.models.map((m, i) => cardHtml(`d${i}`, m, base, false)).join("");
+    $("demo-grid").innerHTML = test.models.map(m => cardHtml("", m, base, false)).join("");
+    const els = [...$("demo-grid").children];
     test.models.forEach((m, i) => {
-      const el = $(`d${i}`), thread = threads[KEY(m, base)] || [];
+      const el = els[i], thread = threads[KEY(m, base)] || [];
       fillCard(el, test.messages, thread, false);
       if ((thread[0]?.text || "").length > DEMO_SHORT) {
         el.classList.add("fold");
@@ -539,6 +557,7 @@ function init() {
 
   // Keys: in memory; remembered only by a copy on your own computer, and only if you ask.
   $("remember-row").hidden = !LOCAL;
+  if (LOCAL) $("history-note").textContent = "Kept in this browser.";
   if (LOCAL) {
     const kept = store.get("keys", null);
     if (kept) { Object.assign(keys, kept); $("remember").checked = true; }
@@ -553,7 +572,7 @@ function init() {
   renderModels(); renderBases(); loadPrices();
   $("add-model").onclick = () => {
     const m = $("new-model").value.trim();
-    if (!/^~?[\w.-]+(\/[\w.:-]+)?$/.test(m)) return;
+    if (!/^(claude-[\w.-]+|~?[\w.-]+\/[\w.:-]+)$/.test(m)) { $("status").textContent = 'Model ids look like "claude-…" or "provider/model".'; return; }
     store.set("customModels", [...new Set([...store.get("customModels", []), m])]);
     store.set("models", [...new Set([...store.get("models", DEFAULT_MODELS), m])]);
     $("new-model").value = ""; loadPrices();
