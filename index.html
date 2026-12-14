@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en" data-theme="day">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<!-- Scripts, styles and fonts come from this folder only. The page talks to Anthropic and OpenRouter and
+     nothing else, so nothing else on the page can send a visitor's key anywhere. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://api.anthropic.com https://openrouter.ai; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Model lab: how models respond to the same job · Immensity</title>
+<meta name="description" content="Send one message to Claude, GPT, Grok and open-weight models under different instructions, and compare the answers side by side. Use your own key, or run it on your computer.">
+<link rel="canonical" href="https://immensity.com/lab/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Immensity">
+<meta property="og:title" content="Model lab: how models respond to the same job">
+<meta property="og:description" content="One message, every model, different instructions, side by side.">
+<meta property="og:url" content="https://immensity.com/lab/">
+<link rel="icon" href="assets/favicon-32.png" sizes="32x32">
+<link rel="stylesheet" href="lab.css">
+<script src="theme.js"></script>
+</head>
+<body>
+<header class="top">
+  <a class="lockup" href="https://immensity.com/"><span class="mk" aria-hidden="true"></span>IMMENSITY</a>
+  <span class="crumb">Model lab</span>
+  <nav class="toplinks">
+    <a class="link" href="https://github.com/Immensity-Group/model-lab">Run it yourself</a>
+  </nav>
+  <div class="themesw" role="group" aria-label="Theme">
+    <button type="button" data-theme-set="day" aria-pressed="true">Day</button>
+    <button type="button" data-theme-set="night" aria-pressed="false">Night</button>
+  </div>
+</header>
+
+<main class="page">
+  <section class="hero">
+    <h1>Same message. Different models. Different instructions.</h1>
+    <p class="short">Before we give a model a job, we watch how it answers. This is the bench we use: one message sent to
+      every model, under a bare instruction and under fuller ones, with the answers side by side.</p>
+    <ol class="ways">
+      <li><a href="#test"><b>See our test</b><span>No key needed. The answers we got, as we got them.</span></a></li>
+      <li><a href="#try"><b>Try it with your key</b><span>Your key goes from your browser to the model provider. Never to us.</span></a></li>
+      <li><a href="https://github.com/Immensity-Group/model-lab"><b>Run it on your computer</b><span>The same page, from our public code. Your key never leaves your machine.</span></a></li>
+    </ol>
+  </section>
+
+  <section class="sec" id="test">
+    <div class="shead"><h2>Our test</h2><span class="muted" id="demo-when"></span></div>
+    <div id="demo"></div>
+  </section>
+
+  <section class="sec" id="try">
+    <div class="shead"><h2>Try it yourself</h2></div>
+    <div class="lab">
+      <aside class="side">
+        <div class="block">
+          <h3>Your keys</h3>
+          <p class="small">Your key goes from this browser straight to the provider. It is kept in this tab's memory only:
+            reload the page and it is gone. Use a key with a spending limit, and delete it when you're done.</p>
+          <label class="field"><span>Anthropic, for Claude</span>
+            <input type="password" id="key-anthropic" placeholder="sk-ant-…" autocomplete="off" spellcheck="false"></label>
+          <label class="field"><span>OpenRouter, for GPT, Grok and the rest</span>
+            <input type="password" id="key-openrouter" placeholder="sk-or-…" autocomplete="off" spellcheck="false"></label>
+          <label class="check" id="remember-row" hidden><input type="checkbox" id="remember"> Remember on this computer</label>
+          <p class="small"><a class="link" href="https://console.anthropic.com/settings/keys">Get an Anthropic key</a> ·
+            <a class="link" href="https://openrouter.ai/settings/keys">Get an OpenRouter key</a></p>
+        </div>
+
+        <div class="block">
+          <h3>Models</h3>
+          <div id="models"></div>
+          <div class="addrow"><input type="text" id="new-model" placeholder="Add a model id" spellcheck="false"><button type="button" class="btn line" id="add-model">Add</button></div>
+          <p class="small">Per million tokens, in / out, from OpenRouter's public list. Claude ids go to Anthropic; ids with a "/" go through OpenRouter.</p>
+        </div>
+
+        <div class="block">
+          <h3>Instructions</h3>
+          <p class="small">The base every model gets before the job. Tick the ones to compare.</p>
+          <div id="bases"></div>
+          <div id="editor" hidden>
+            <p class="small" id="editing"></p>
+            <textarea id="base-text" spellcheck="false" rows="10"></textarea>
+            <div class="addrow"><input type="text" id="new-base" placeholder="Name it" spellcheck="false"><button type="button" class="btn line" id="save-as">Keep as a base</button></div>
+            <p class="small" id="base-note"></p>
+          </div>
+        </div>
+
+        <div class="block">
+          <h3>The job</h3>
+          <label class="check"><input type="checkbox" id="use-job" checked> Add after the instructions</label>
+          <textarea id="job" spellcheck="false" rows="8" placeholder="Paste a job description. Any length."></textarea>
+          <p class="small" id="job-count"></p>
+        </div>
+
+        <div class="block">
+          <h3>Options</h3>
+          <label class="check"><input type="checkbox" id="web" checked> Let models search the web</label>
+          <select id="effort" aria-label="Effort"><option value="">Effort: each model's default</option>
+            <option>low</option><option>medium</option><option>high</option></select>
+        </div>
+
+        <div class="block">
+          <h3>Your conversations</h3>
+          <p class="small">Kept in this browser only.</p>
+          <div id="history"></div>
+        </div>
+      </aside>
+
+      <div class="work">
+        <textarea id="message" rows="5" placeholder="Type the message the model receives, as if from its manager."></textarea>
+        <div class="runbar">
+          <button type="button" class="btn" id="run">Run</button>
+          <button type="button" class="btn line" id="new-chat" hidden>New conversation</button>
+          <button type="button" class="btn line" id="stop" hidden>Stop waiting</button>
+          <span class="muted" id="status"></span>
+        </div>
+        <div id="convo"></div>
+        <div id="tally"></div>
+        <div id="results"><p class="empty muted">Answers appear here, one card per model and instruction.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="keys">
+    <h2>Where your key goes</h2>
+    <div class="cols3">
+      <div><b>From your browser to the provider</b><p>This page calls Anthropic and OpenRouter directly. Immensity's
+        servers never see your key, your messages or the answers.</p></div>
+      <div><b>Nothing else on the page can take it</b><p>No analytics, no trackers, no outside scripts. The page may only
+        talk to those two providers, and model answers are cleaned before they are shown.</p></div>
+      <div><b>Don't want to trust a website?</b><p>Run the same page on your computer from
+        <a class="link" href="https://github.com/Immensity-Group/model-lab">our public code</a>. Read it first: it is a handful of small files.</p></div>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <a class="lockup" href="https://immensity.com/"><span class="mk" aria-hidden="true"></span>IMMENSITY</a>
+    <span class="muted">Immensity builds Delegates: AI employees with a job. <a class="link" href="https://immensity.com/">Meet them</a>.</span>
+  </footer>
+</main>
+<script src="vendor/marked.min.js"></script>
+<script src="vendor/purify.min.js"></script>
+<script src="lab.js"></script>
+</body>
+</html>
